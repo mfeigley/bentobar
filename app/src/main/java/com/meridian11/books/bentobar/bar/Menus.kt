@@ -18,12 +18,20 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
@@ -42,7 +50,9 @@ import com.meridian11.books.bentobar.items.Ticker
 import com.meridian11.books.bentobar.ui.BentoBarTheme
 import com.meridian11.books.bentobar.ui.GlassLook
 import com.meridian11.books.bentobar.ui.LocalMenuGlass
+import com.meridian11.books.bentobar.ui.LocalMenuHover
 import com.meridian11.books.bentobar.ui.MenuGlassState
+import com.meridian11.books.bentobar.ui.MenuHoverState
 import com.meridian11.books.bentobar.ui.MenuMotion
 import com.meridian11.books.bentobar.ui.MenuRoom
 import com.meridian11.books.bentobar.ui.ShownGlass
@@ -82,10 +92,33 @@ fun MenuSurface(width: Dp, maxHeight: Dp, glass: MenuGlassState?, content: @Comp
             dark = dark,
         )
         val density = LocalDensity.current.density
+        val scrollState = rememberScrollState()
+        val hoverState = remember { MenuHoverState() }
+        var surfaceCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+        LaunchedEffect(scrollState.value) { hoverState.layoutTick++ }
         // The window is the card: its shadow is drawn in a window of its own (MenuShadow).
         Box {
             Box(
                 Modifier.width(width)
+                    .onGloballyPositioned { surfaceCoords = it }
+                    .pointerInput(hoverState) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                val change = event.changes.firstOrNull()
+                                if (change == null || event.type == PointerEventType.Exit || change.type != PointerType.Mouse) {
+                                    hoverState.pointerInRoot = null
+                                } else {
+                                    val sc = surfaceCoords
+                                    hoverState.pointerInRoot = if (sc != null && sc.isAttached) {
+                                        sc.localToRoot(change.position)
+                                    } else {
+                                        change.position
+                                    }
+                                }
+                            }
+                        }
+                    }
                     .onSizeChanged {
                         g.fullHeightPx = it.height
                         // Open and at rest: the glass follows its contents when they change (a city added, a flight found).
@@ -115,9 +148,15 @@ fun MenuSurface(width: Dp, maxHeight: Dp, glass: MenuGlassState?, content: @Comp
                 )
                 // Text with no colour of its own takes the glass's (Material's Surface did this; the glass is drawn here).
                 MaterialTheme(colorScheme = inks) {
-                CompositionLocalProvider(LocalMenuGlass provides glass, LocalContentColor provides inks.onSurface) {
+                CompositionLocalProvider(
+                    LocalMenuGlass provides glass,
+                    LocalMenuHover provides hoverState,
+                    LocalContentColor provides inks.onSurface,
+                ) {
                     Column(
-                        Modifier.heightIn(max = maxHeight).verticalScroll(rememberScrollState())
+                        Modifier.heightIn(max = maxHeight)
+                            .verticalScroll(scrollState)
+                            .onGloballyPositioned { hoverState.layoutTick++ }
                             .graphicsLayer { alpha = g.contents },
                     ) { content() }
                 }

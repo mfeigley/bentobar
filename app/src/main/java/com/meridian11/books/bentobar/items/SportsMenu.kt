@@ -65,6 +65,7 @@ import com.meridian11.books.bentobar.ui.MenuEntry
 import com.meridian11.books.bentobar.ui.MenuNote
 import com.meridian11.books.bentobar.ui.SearchField
 import com.meridian11.books.bentobar.ui.SwitchRow
+import com.meridian11.books.bentobar.ui.rememberMenuHover
 import com.meridian11.books.bentobar.ui.rememberTick
 import com.meridian11.books.bentobar.util.Now
 import com.meridian11.books.bentobar.util.Sym
@@ -139,25 +140,27 @@ internal fun SportsMenu(item: ItemConfig, host: MenuHost) {
                     MenuNote(stringResource(R.string.sports_no_games))
                 } else {
                     games.take(12).forEach { g ->
-                        val inRotation = g.inLiveRotation(now)
-                        val isPinned = inRotation && g.id in pinnedIds
-                        val isShownInBar = currentBarGame?.id == g.id && currentBarGame.league == g.league
-                        GameRow(
-                            g = g,
-                            showLeague = showLeagueBadge,
-                            isPinned = isPinned,
-                            isShownInBar = isShownInBar,
-                            onTogglePin = if (inRotation) {
-                                {
-                                    Store.updateItem(item.id) { SportsRules.togglePinned(it, g.id, liveGameIds) }
-                                    Ticker.refresh(SportsItem.type)
-                                }
-                            } else null,
-                            onClick = {
-                                host.close()
-                                Env.launch(Intent(Intent.ACTION_VIEW, Uri.parse(SportsRules.gamePage(g))))
-                            },
-                        )
+                        key(g.league, g.id) {
+                            val inRotation = g.inLiveRotation(now)
+                            val isPinned = inRotation && g.id in pinnedIds
+                            val isShownInBar = currentBarGame?.id == g.id && currentBarGame.league == g.league
+                            GameRow(
+                                g = g,
+                                showLeague = showLeagueBadge,
+                                isPinned = isPinned,
+                                isShownInBar = isShownInBar,
+                                onTogglePin = if (inRotation) {
+                                    {
+                                        Store.updateItem(item.id) { SportsRules.togglePinned(it, g.id, liveGameIds) }
+                                        Ticker.refresh(SportsItem.type)
+                                    }
+                                } else null,
+                                onClick = {
+                                    host.close()
+                                    Env.launch(Intent(Intent.ACTION_VIEW, Uri.parse(SportsRules.gamePage(g))))
+                                },
+                            )
+                        }
                     }
                 }
                 val newest = boards.values.filter { it.fetchedAt > 0 }.maxByOrNull { it.fetchedAt }
@@ -210,7 +213,7 @@ private fun GameRow(
     val homeWon = g.state == GameState.FINAL && g.awayScore != null && g.homeScore != null && g.homeScore > g.awayScore
 
     val source = remember { MutableInteractionSource() }
-    val hovered by source.collectIsHoveredAsState()
+    val (hovered, hoverModifier) = rememberMenuHover(source)
     val focused by source.collectIsFocusedAsState()
     val rowShape = RoundedCornerShape(14.dp)
 
@@ -220,7 +223,7 @@ private fun GameRow(
             .clip(rowShape)
             .background(if (hovered || focused) MaterialTheme.colorScheme.surfaceContainerHighest else MaterialTheme.colorScheme.surfaceContainerHigh)
             .then(if (isShownInBar) Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, rowShape) else Modifier)
-            .hoverable(source)
+            .then(hoverModifier)
             .clickable(interactionSource = source, indication = null, role = Role.Button, onClick = onClick)
             .pointerHoverIcon(PointerIcon.Hand)
             .padding(horizontal = 10.dp, vertical = 7.dp)

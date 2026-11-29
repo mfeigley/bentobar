@@ -39,12 +39,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layoutId
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -204,6 +210,48 @@ fun Sparkline(
 }
 
 /**
+ * Tracks the mouse pointer position in root coordinates for a popup menu so that scrolling
+ * underneath a stationary cursor immediately updates which row is hovered.
+ */
+class MenuHoverState {
+    var pointerInRoot by mutableStateOf<Offset?>(null)
+    var layoutTick by mutableIntStateOf(0)
+}
+
+val LocalMenuHover = staticCompositionLocalOf<MenuHoverState?> { null }
+
+private class MenuHoverBox {
+    var coords by mutableStateOf<LayoutCoordinates?>(null)
+    var bounds by mutableStateOf(Rect.Zero)
+}
+
+/**
+ * Scroll-safe hover state and modifier for an interactive menu row or tile. Inside `MenuSurface`
+ * ([LocalMenuHover] provided), hover is determined by testing [MenuHoverState.pointerInRoot]
+ * against the element's current clipped root bounds after layout/scroll, so scrolling while
+ * hovering never leaves a stale highlight on a row that moved away.
+ */
+@Composable
+fun rememberMenuHover(source: MutableInteractionSource): Pair<Boolean, Modifier> {
+    val menuHover = LocalMenuHover.current
+    if (menuHover == null) {
+        val hovered by source.collectIsHoveredAsState()
+        return hovered to Modifier.hoverable(source)
+    }
+    val box = remember { MenuHoverBox() }
+    val modifier = Modifier.onGloballyPositioned {
+        box.coords = it
+        box.bounds = if (it.isAttached) it.boundsInRoot() else Rect.Zero
+    }
+    val ptr = menuHover.pointerInRoot
+    val tick = menuHover.layoutTick
+    val c = box.coords
+    val currentBounds = if (tick >= 0 && c != null && c.isAttached) c.boundsInRoot() else box.bounds
+    val hovered = ptr != null && !currentBounds.isEmpty && currentBounds.contains(ptr)
+    return hovered to modifier
+}
+
+/**
  * A full-width row button, like a desktop menu entry. [sub]: a second, quieter line under the label
  * (a place's region); the row is then at least 48 dp high. [image]: a picture, 20 dp, in the
  * symbol's place (an app's icon). [trailing]: one control of its own at the row's end (a × to remove
@@ -213,12 +261,12 @@ fun Sparkline(
 fun MenuEntry(icon: String, label: String, detail: String? = null, enabled: Boolean = true, modifier: Modifier = Modifier,
               sub: String? = null, image: ImageBitmap? = null, trailing: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
     val source = remember { MutableInteractionSource() }
-    val hovered by source.collectIsHoveredAsState()
+    val (hovered, hoverModifier) = rememberMenuHover(source)
     val focused by source.collectIsFocusedAsState()
     Row(
         modifier.fillMaxWidth().heightIn(min = if (sub != null) 48.dp else 40.dp).focusRing(focused, RoundedCornerShape(14.dp)).clip(RoundedCornerShape(14.dp))
             .background(if ((hovered || focused) && enabled) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent)
-            .hoverable(source)
+            .then(hoverModifier)
             // An Enter that is being held when the focus arrives here (a search's results come in and the
             // first takes the focus) is not this entry's: its repeats are swallowed, so its release presses nothing.
             .onPreviewKeyEvent { e -> (e.key == Key.Enter || e.key == Key.NumPadEnter) && e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount > 0 }
@@ -357,7 +405,7 @@ fun ActionTile(icon: String, label: String, selected: Boolean = false, onClick: 
     val order = LocalTileOrder.current
     val i = remember(order) { order?.next() ?: 0 }
     val source = remember { MutableInteractionSource() }
-    val hovered by source.collectIsHoveredAsState()
+    val (hovered, hoverModifier) = rememberMenuHover(source)
     val focused by source.collectIsFocusedAsState()
     val bg = when {
         selected -> MaterialTheme.colorScheme.primary
@@ -366,7 +414,7 @@ fun ActionTile(icon: String, label: String, selected: Boolean = false, onClick: 
     }
     Column(
         Modifier.popIn(15f * (i / 4 + i % 4), 0.9f).width(84.dp).focusRing(focused, RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp)).background(bg)
-            .hoverable(source)
+            .then(hoverModifier)
             .clickable(interactionSource = source, indication = null, onClick = onClick)
             .pointerHoverIcon(PointerIcon.Hand)
             .padding(vertical = 9.dp, horizontal = 4.dp),
@@ -406,7 +454,7 @@ fun ChipRow(labels: List<String>, selected: Int? = null, onClick: (Int) -> Unit)
         labels.forEachIndexed { i, l ->
             val popIn = Modifier.popIn(10f * minOf(i, 6), 0.92f)
             val source = remember { MutableInteractionSource() }
-            val hovered by source.collectIsHoveredAsState()
+            val (hovered, hoverModifier) = rememberMenuHover(source)
             val focused by source.collectIsFocusedAsState()
             val chosen = selected == i
             val chipBg = when {
@@ -418,7 +466,7 @@ fun ChipRow(labels: List<String>, selected: Int? = null, onClick: (Int) -> Unit)
                 color = if (chosen) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
                 modifier = popIn.heightIn(min = 32.dp).focusRing(focused, RoundedCornerShape(50)).clip(RoundedCornerShape(50))
                     .background(chipBg)
-                    .hoverable(source)
+                    .then(hoverModifier)
                     .then(if (selected == null) Modifier.clickable(interactionSource = source, indication = null) { onClick(i) }
                         else Modifier.selectable(selected = chosen, interactionSource = source, indication = null, role = Role.RadioButton) { onClick(i) })
                     .pointerHoverIcon(PointerIcon.Hand)
