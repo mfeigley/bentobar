@@ -132,7 +132,7 @@ object SportsItem : ItemType("sports", R.string.item_sports_title, Sym.STAR, R.s
         val now = Now.wall()
         val teams = SportsRules.teams(item)
         val pinned = SportsRules.pinnedIds(item)
-        val liveOnly = SportsRules.liveOnly(item)
+        val liveOnly = SportsRules.liveOnly(item) || item.whenActive
         val allGames = SportsRules.gamesFor(leagues, teams, bMap, pinned, now)
         val anyLive = allGames.any { it.inLiveRotation(now) }
         val shownGames = SportsRules.barGames(allGames, liveOnly, pinned, now)
@@ -140,7 +140,7 @@ object SportsItem : ItemType("sports", R.string.item_sports_title, Sym.STAR, R.s
 
         if (shownGames.isEmpty() || current == null) {
             val d = Env.str(if (liveOnly && allGames.isNotEmpty()) R.string.sports_no_live_games else R.string.sports_no_games)
-            return ItemState(icon = Sym.STAR, filled = false, text = null, active = false, desc = d, tooltip = d)
+            return ItemState(icon = null, filled = false, text = null, active = false, desc = d, tooltip = d)
         }
 
         val turns = shownGames.map { g -> SportsRules.barText(g, formatStartTime(g.startEpochMs)) }
@@ -163,7 +163,7 @@ object SportsItem : ItemType("sports", R.string.item_sports_title, Sym.STAR, R.s
             turns = if (turns.size > 1) turns else null,
             textEnd = true,
             tone = if (anyLive) Tone.ACCENT else Tone.NORMAL,
-            active = anyLive,
+            active = shownGames.isNotEmpty(),
             desc = desc,
             tooltip = tooltip,
             textLimit = SportsRules.BAR_CHARS,

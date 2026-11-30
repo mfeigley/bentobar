@@ -517,7 +517,7 @@ class SportsRulesTest {
             zone = zone,
         )
         assertEquals(
-            listOf("sun_live", "sun1", "mon_up1", "mon_up2"),
+            listOf("sun_live", "sun1"),
             withIncompleteYesterday.map { it.id },
         )
 
@@ -528,7 +528,7 @@ class SportsRulesTest {
         )
         val withinOneHourOfLastEnd = java.time.ZonedDateTime.of(2026, 11, 9, 0, 45, 0, 0, zone).toInstant().toEpochMilli()
         assertEquals(
-            listOf("sun2", "sun1", "mon_up1", "mon_up2"),
+            listOf("sun2", "sun1"),
             SportsRules.gamesFor(
                 listOf(League.NFL, League.NBA),
                 emptyList(),
@@ -603,9 +603,9 @@ class SportsRulesTest {
         )
         val bar = SportsRules.barGames(games, liveOnly = false, pinnedIds = setOf("last_final"), now = now)
         assertEquals(listOf("SF", "DAL", "CIN"), bar.map { it.awayAbbr })
-        // Even with liveOnly = true, once all games for the day are FINAL, cycle through all final games in the bar
-        val barLiveOnly = SportsRules.barGames(games, liveOnly = true, pinnedIds = setOf("last_final"), now = now)
-        assertEquals(listOf("SF", "DAL", "CIN"), barLiveOnly.map { it.awayAbbr })
+        // With liveOnly = true, do not cycle through final games
+        val pastHold = now + SportsRules.FINAL_HOLD_MS + 60_000L
+        assertEquals(emptyList<String>(), SportsRules.barGames(games, liveOnly = true, now = pastHold).map { it.awayAbbr })
     }
 
     @Test fun mapsEachLeagueToItsSportEquipmentIcon() {

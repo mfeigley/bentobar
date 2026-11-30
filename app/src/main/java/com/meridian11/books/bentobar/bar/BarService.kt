@@ -701,7 +701,10 @@ class BarController(private val service: AccessibilityService) {
     private fun StripHost() {
         val cfg by Store.config.collectAsState()
         val states by Ticker.states.collectAsState()
-        val entries = { list: List<ItemConfig> -> list.map { StripEntry(it, states[it.id] ?: Ticker.placeholder(it)) } }
+        val entries = { list: List<ItemConfig> ->
+            list.map { StripEntry(it, states[it.id] ?: Ticker.placeholder(it)) }
+                .filter { (item, s) -> item.type == "spacer" || s.icon != null || !s.text.isNullOrEmpty() || s.image != null || s.dayNumber != null || s.slider != null || s.route != null }
+        }
         // Presenting (screen sharing): only what matters on stage, whatever its section.
         // While dragging, the bar shows the order the item would land in.
         val items = dragPreview.value?.let { (id, at) -> cfg.items.moved(id, Section.SHOWN, at) } ?: cfg.items

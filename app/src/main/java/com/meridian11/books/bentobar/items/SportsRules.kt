@@ -522,11 +522,11 @@ object SportsRules {
     }
 
     /**
-     * True when [g] belongs to the active day window for [today] in [zone]:
+     * True when [g] belongs to the active day for [today] in [zone]:
      * - Any game currently in the live rotation ([Game.inLiveRotation]) is always included.
-     * - Games scheduled on [today] are always included.
-     * - Games scheduled on `today.minusDays(1)` are included when [allowYesterday] is true (after midnight
-     *   until all games scheduled to start on the previous day are completed).
+     * - When [allowYesterday] is true (after midnight until 1 hour after all games scheduled on the
+     *   previous day have completed), the active day remains `today.minusDays(1)` to delay switching days.
+     * - Otherwise, the active day is [today].
      */
     internal fun isCurrentDay(
         g: Game,
@@ -537,7 +537,8 @@ object SportsRules {
     ): Boolean {
         if (today == null || g.inLiveRotation(now)) return true
         val gameDate = gameLocalDate(g.startEpochMs ?: g.finalSinceMs, zone) ?: return true
-        return gameDate == today || (allowYesterday && gameDate == today.minusDays(1))
+        val activeDay = if (allowYesterday) today.minusDays(1) else today
+        return gameDate == activeDay
     }
 
     internal fun sortBucket(g: Game, pinnedIds: Set<String>, now: Long, today: LocalDate?, zone: ZoneId): Int = when {
@@ -582,9 +583,9 @@ object SportsRules {
 
     /**
      * Games to rotate in the status bar:
-     * - When all games for the day are [GameState.FINAL], all final games rotate in turn (even when [liveOnly] is on).
+     * - When [liveOnly] is false and all games for the day are [GameState.FINAL], all final games rotate in turn.
      * - When one or more games in the live rotation are pinned in [pinnedIds], only those pinned games.
-     * - When [liveOnly] is true, only games in the live rotation (including games within [FINAL_HOLD_MS] of going final).
+     * - When [liveOnly] is true, only games in the live rotation (never cycling through final or upcoming games).
      * - Otherwise, games in the live rotation when any is active, or all matching games when none is active.
      */
     fun barGames(
@@ -593,7 +594,8 @@ object SportsRules {
         pinnedIds: Set<String> = emptySet(),
         now: Long = 0L,
     ): List<Game> {
-        if (games.isNotEmpty() && games.all { it.state == GameState.FINAL }) {
+        val anyActuallyLive = games.any { it.state == GameState.LIVE }
+        if (!anyActuallyLive && !liveOnly && games.isNotEmpty() && games.all { it.state == GameState.FINAL }) {
             return games
         }
         val live = games.filter { it.inLiveRotation(now) }

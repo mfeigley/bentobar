@@ -127,7 +127,7 @@ internal fun SportsMenu(item: ItemConfig, host: MenuHost) {
             val games = SportsRules.gamesFor(leagues, teams, boards, pinnedIds, now)
             val currentBarGame = SportsRules.currentBarGame(
                 games = games,
-                liveOnly = SportsRules.liveOnly(item),
+                liveOnly = SportsRules.liveOnly(item) || item.whenActive,
                 pinnedIds = pinnedIds,
                 turnSec = SportsRules.turnSec(item),
                 now = now,
