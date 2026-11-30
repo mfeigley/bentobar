@@ -603,6 +603,9 @@ class SportsRulesTest {
         )
         val bar = SportsRules.barGames(games, liveOnly = false, pinnedIds = setOf("last_final"), now = now)
         assertEquals(listOf("SF", "DAL", "CIN"), bar.map { it.awayAbbr })
+        // Even with liveOnly = true, once all games for the day are FINAL, cycle through all final games in the bar
+        val barLiveOnly = SportsRules.barGames(games, liveOnly = true, pinnedIds = setOf("last_final"), now = now)
+        assertEquals(listOf("SF", "DAL", "CIN"), barLiveOnly.map { it.awayAbbr })
     }
 
     @Test fun mapsEachLeagueToItsSportEquipmentIcon() {

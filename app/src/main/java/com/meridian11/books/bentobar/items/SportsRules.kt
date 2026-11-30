@@ -582,7 +582,7 @@ object SportsRules {
 
     /**
      * Games to rotate in the status bar:
-     * - When all games for the day are [GameState.FINAL] (and [liveOnly] is false), all final games rotate in turn.
+     * - When all games for the day are [GameState.FINAL], all final games rotate in turn (even when [liveOnly] is on).
      * - When one or more games in the live rotation are pinned in [pinnedIds], only those pinned games.
      * - When [liveOnly] is true, only games in the live rotation (including games within [FINAL_HOLD_MS] of going final).
      * - Otherwise, games in the live rotation when any is active, or all matching games when none is active.
@@ -593,8 +593,7 @@ object SportsRules {
         pinnedIds: Set<String> = emptySet(),
         now: Long = 0L,
     ): List<Game> {
-        val anyActuallyLive = games.any { it.state == GameState.LIVE }
-        if (!anyActuallyLive && !liveOnly && games.isNotEmpty() && games.all { it.state == GameState.FINAL }) {
+        if (games.isNotEmpty() && games.all { it.state == GameState.FINAL }) {
             return games
         }
         val live = games.filter { it.inLiveRotation(now) }
