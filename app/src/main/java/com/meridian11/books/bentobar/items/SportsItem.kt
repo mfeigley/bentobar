@@ -145,20 +145,13 @@ object SportsItem : ItemType("sports", R.string.item_sports_title, Sym.STAR, R.s
 
         val turns = shownGames.map { g -> SportsRules.barText(g, formatStartTime(g.startEpochMs)) }
         val currentText = SportsRules.barText(current, formatStartTime(current.startEpochMs))
-        val isPinnedLive = current.inLiveRotation(now) && current.id in pinned
-        val icon = when {
-            isPinnedLive -> Sym.PUSH_PIN
-            current.state == GameState.LIVE -> Sym.PLAY_CIRCLE
-            current.state == GameState.FINAL -> Sym.CHECK_CIRCLE
-            current.state == GameState.UPCOMING -> Sym.SCHEDULE
-            else -> Sym.STAR
-        }
+        val icon = SportsRules.sportIcon(current.league)
         val summary = shownGames.take(5).joinToString("; ") { g -> SportsRules.spokenGame(g, formatStartTime(g.startEpochMs)) }
         val desc = Env.str(R.string.sports_desc_live, summary)
         val tooltip = "${current.league.code}: ${SportsRules.spokenGame(current, formatStartTime(current.startEpochMs))}"
         return ItemState(
             icon = icon,
-            filled = true,
+            filled = false,
             text = currentText,
             turns = if (turns.size > 1) turns else null,
             textEnd = true,
