@@ -3,6 +3,7 @@ package com.meridian11.books.bentobar.items
 import com.meridian11.books.bentobar.data.ItemConfig
 import com.meridian11.books.bentobar.items.SportsRules.GameState
 import com.meridian11.books.bentobar.items.SportsRules.League
+import com.meridian11.books.bentobar.util.Sym
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -321,8 +322,8 @@ class SportsRulesTest {
 
         // Game 401671701 (TB @ CHI) transitions from LIVE ("in") to FINAL ("post") at t = 200_000L
         val afterFinalJson = scoreboardJson
-            .replace(""""state": "in"""", """"state": "post"""")
-            .replace(""""completed": false,""", """"completed": true,""")
+            .replaceFirst(""""state": "in"""", """"state": "post"""")
+            .replaceFirst(""""completed": false,""", """"completed": true,""")
         val updated = SportsRules.read(League.NFL, afterFinalJson, now = 200_000L, last = initial)!!
         val newlyFinal = updated.games.first { it.id == "401671701" }
         val olderFinal = updated.games.first { it.id == "401671702" }
@@ -334,15 +335,19 @@ class SportsRulesTest {
         val refreshedAgain = SportsRules.read(League.NFL, afterFinalJson, now = 260_000L, last = updated)!!
         assertEquals(200_000L, refreshedAgain.games.first { it.id == "401671701" }.finalSinceMs)
 
-        // At +4 minutes (within 5-minute hold), newlyFinal stays in the live rotation
-        val at4Min = 200_000L + 4 * 60_000L
-        val gamesAt4Min = SportsRules.gamesFor(listOf(League.NFL), emptyList(), mapOf(League.NFL to updated), now = at4Min)
+        // At +4 minutes (within 5-minute hold), while an upcoming game (SF @ SEA) remains today, newlyFinal stays in the live rotation
+        val eastern = java.time.ZoneId.of("America/New_York")
+        val sameDayBase = SportsRules.parseIsoEpochMs("2026-11-08T21:00:00Z")!!
+        val initialSameDay = SportsRules.read(League.NFL, scoreboardJson, now = sameDayBase - 60_000L)!!
+        val updatedSameDay = SportsRules.read(League.NFL, afterFinalJson, now = sameDayBase, last = initialSameDay)!!
+        val at4Min = sameDayBase + 4 * 60_000L
+        val gamesAt4Min = SportsRules.gamesFor(listOf(League.NFL), emptyList(), mapOf(League.NFL to updatedSameDay), now = at4Min, zone = eastern)
         assertEquals(listOf("TB"), SportsRules.barGames(gamesAt4Min, liveOnly = true, now = at4Min).map { it.awayAbbr })
         assertEquals(listOf("TB"), SportsRules.barGames(gamesAt4Min, liveOnly = false, now = at4Min).map { it.awayAbbr })
 
         // At +6 minutes (past 5-minute hold), newlyFinal leaves the live rotation
-        val at6Min = 200_000L + 6 * 60_000L
-        val gamesAt6Min = SportsRules.gamesFor(listOf(League.NFL), emptyList(), mapOf(League.NFL to updated), now = at6Min)
+        val at6Min = sameDayBase + 6 * 60_000L
+        val gamesAt6Min = SportsRules.gamesFor(listOf(League.NFL), emptyList(), mapOf(League.NFL to updatedSameDay), now = at6Min, zone = eastern)
         assertEquals(emptyList<String>(), SportsRules.barGames(gamesAt6Min, liveOnly = true, now = at6Min).map { it.awayAbbr })
 
         // Final games with unknown end times across selected leagues are ordered by start time in reverse chronological order
@@ -556,5 +561,60 @@ class SportsRulesTest {
         // Pinned game stays selected at every rotation step.
         assertEquals("2", SportsRules.currentBarGame(games, liveOnly = false, pinnedIds = setOf("2"), turnSec = 5, now = 0L)?.id)
         assertEquals("2", SportsRules.currentBarGame(games, liveOnly = false, pinnedIds = setOf("2"), turnSec = 5, now = 5_000L)?.id)
+    }
+
+    @Test fun rotatesThroughAllFinalScoresWhenAllGamesAreFinal() {
+        val zone = java.time.ZoneId.of("America/Chicago")
+        val now = java.time.ZonedDateTime.of(2026, 11, 8, 22, 35, 0, 0, zone).toInstant().toEpochMilli()
+        val sampleFinal = SportsRules.sample("final", League.NFL, now)!!
+        // Last game just went final 1 minute ago (still inside the 5-minute FINAL_HOLD_MS window) and was pinned while live
+        val justEnded = sampleFinal.games[0].copy(
+            id = "last_final",
+            awayAbbr = "SF",
+            homeAbbr = "SEA",
+            state = GameState.FINAL,
+            startEpochMs = now - 3 * 3600_000L,
+            finalSinceMs = now - 60_000L,
+        )
+        val earlierFinal1 = sampleFinal.games[0].copy(
+            id = "early_final_1",
+            awayAbbr = "DAL",
+            homeAbbr = "IND",
+            state = GameState.FINAL,
+            startEpochMs = now - 6 * 3600_000L,
+            finalSinceMs = null,
+        )
+        val earlierFinal2 = sampleFinal.games[1].copy(
+            id = "early_final_2",
+            awayAbbr = "CIN",
+            homeAbbr = "ATL",
+            state = GameState.FINAL,
+            startEpochMs = now - 9 * 3600_000L,
+            finalSinceMs = null,
+        )
+        val board = SportsRules.Scoreboard(League.NFL, listOf(earlierFinal1, earlierFinal2, justEnded), fetchedAt = now)
+        val games = SportsRules.gamesFor(
+            listOf(League.NFL),
+            emptyList(),
+            mapOf(League.NFL to board),
+            pinnedIds = setOf("last_final"),
+            now = now,
+            zone = zone,
+        )
+        val bar = SportsRules.barGames(games, liveOnly = false, pinnedIds = setOf("last_final"), now = now)
+        assertEquals(listOf("SF", "DAL", "CIN"), bar.map { it.awayAbbr })
+    }
+
+    @Test fun mapsEachLeagueToItsSportEquipmentIcon() {
+        assertEquals(Sym.SPORTS_FOOTBALL, SportsRules.sportIcon(League.NFL))
+        assertEquals(Sym.SPORTS_FOOTBALL, SportsRules.sportIcon(League.NCAAF))
+        assertEquals(Sym.SPORTS_BASKETBALL, SportsRules.sportIcon(League.NBA))
+        assertEquals(Sym.SPORTS_BASKETBALL, SportsRules.sportIcon(League.NCAAB))
+        assertEquals(Sym.SPORTS_BASKETBALL, SportsRules.sportIcon(League.WNBA))
+        assertEquals(Sym.SPORTS_BASEBALL, SportsRules.sportIcon(League.MLB))
+        assertEquals(Sym.SPORTS_HOCKEY, SportsRules.sportIcon(League.NHL))
+        assertEquals(Sym.SPORTS_SOCCER, SportsRules.sportIcon(League.EPL))
+        assertEquals(Sym.SPORTS_SOCCER, SportsRules.sportIcon(League.MLS))
+        assertEquals(Sym.SPORTS_SOCCER, SportsRules.sportIcon(League.UCL))
     }
 }

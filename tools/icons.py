@@ -63,6 +63,11 @@ ICONS += """
 show_chart trending_down trending_up
 """.split()
 
+# Added for the Sports scores item: monochrome sport equipment icons per league.
+ICONS += """
+sports_baseball sports_basketball sports_football sports_hockey sports_soccer
+""".split()
+
 # Symbols also exported as vector drawables (tiles, notifications, launcher icon), from the filled font.
 DRAWABLES = ["coffee", "timer", "avg_pace", "event", "pause", "play_arrow", "add", "stop", "videocam", "open_in_new"]
 

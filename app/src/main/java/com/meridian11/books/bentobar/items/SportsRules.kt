@@ -2,6 +2,7 @@ package com.meridian11.books.bentobar.items
 
 import androidx.compose.runtime.Immutable
 import com.meridian11.books.bentobar.data.ItemConfig
+import com.meridian11.books.bentobar.util.Sym
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -581,6 +582,7 @@ object SportsRules {
 
     /**
      * Games to rotate in the status bar:
+     * - When all games for the day are [GameState.FINAL] (and [liveOnly] is false), all final games rotate in turn.
      * - When one or more games in the live rotation are pinned in [pinnedIds], only those pinned games.
      * - When [liveOnly] is true, only games in the live rotation (including games within [FINAL_HOLD_MS] of going final).
      * - Otherwise, games in the live rotation when any is active, or all matching games when none is active.
@@ -591,6 +593,10 @@ object SportsRules {
         pinnedIds: Set<String> = emptySet(),
         now: Long = 0L,
     ): List<Game> {
+        val anyActuallyLive = games.any { it.state == GameState.LIVE }
+        if (!anyActuallyLive && !liveOnly && games.isNotEmpty() && games.all { it.state == GameState.FINAL }) {
+            return games
+        }
         val live = games.filter { it.inLiveRotation(now) }
         val pinnedLive = if (pinnedIds.isEmpty()) emptyList() else live.filter { it.id in pinnedIds }
         return when {
@@ -652,6 +658,16 @@ object SportsRules {
                 ).firstOrNull(::fits) ?: "${g.awayAbbr}@${g.homeAbbr}"
             }
         }
+    }
+
+    /** Monochrome Material Symbols equipment glyph associated with [league]'s sport. */
+    fun sportIcon(league: League): String = when (league.sport) {
+        "football" -> Sym.SPORTS_FOOTBALL
+        "basketball" -> Sym.SPORTS_BASKETBALL
+        "baseball" -> Sym.SPORTS_BASEBALL
+        "hockey" -> Sym.SPORTS_HOCKEY
+        "soccer" -> Sym.SPORTS_SOCCER
+        else -> Sym.STAR
     }
 
     fun menuHeader(g: Game, showLeague: Boolean, startTimeText: String? = null): String =

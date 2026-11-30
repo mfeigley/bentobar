@@ -233,11 +233,18 @@ private fun GameRow(
             },
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            val headerColor = if (g.state == GameState.LIVE) MaterialTheme.colorScheme.primary else quiet
+            SymIcon(
+                SportsRules.sportIcon(g.league),
+                size = 13.sp,
+                color = headerColor,
+            )
+            Spacer(Modifier.width(5.dp))
             val header = SportsRules.menuHeader(g, showLeague, startTime)
             Text(
                 header,
                 style = MaterialTheme.typography.labelSmall,
-                color = if (g.state == GameState.LIVE) MaterialTheme.colorScheme.primary else quiet,
+                color = headerColor,
                 fontWeight = if (g.state == GameState.LIVE) FontWeight.SemiBold else FontWeight.Normal,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
