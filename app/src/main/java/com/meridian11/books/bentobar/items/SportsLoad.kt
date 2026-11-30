@@ -34,13 +34,21 @@ object SportsLoad {
         return watching.flatMap { SportsRules.teams(it) }.distinct()
     }
 
-    fun load(league: League, last: Scoreboard?, now: Long, activeLeagues: () -> Set<League> = { setOf(league) }): Scoreboard? {
+    fun load(
+        league: League,
+        last: Scoreboard?,
+        now: Long,
+        allKnownGames: () -> List<SportsRules.Game> = { last?.games.orEmpty() },
+        activeLeagues: () -> Set<League> = { setOf(league) },
+    ): Scoreboard? {
         if (!Online.on(service)) return null
+        val dateParam = SportsRules.activeDateParam(allKnownGames(), now)
+        val query = if (dateParam != null) listOf("dates" to dateParam) else emptyList()
         val before = Http.sent(Host.ESPN)
-        val reply = Http.get(Request(Host.ESPN, league.path))
+        val reply = Http.get(Request(Host.ESPN, league.path, query))
         val went = Http.sent(Host.ESPN) != before
         return when (reply) {
-            is Reply.Ok -> SportsRules.read(league, reply.text, now, last)?.also { keep(it, activeLeagues()) }
+            is Reply.Ok -> SportsRules.read(league, reply.text, now, last, queryDate = dateParam)?.also { keep(it, activeLeagues()) }
                 ?: failed(league, last, Failure.NO_ANSWER, went)
             is Reply.Failed -> when (reply.why) {
                 Why.OFF -> null

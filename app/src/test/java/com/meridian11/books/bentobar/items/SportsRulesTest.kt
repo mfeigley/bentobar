@@ -620,4 +620,23 @@ class SportsRulesTest {
         assertEquals(Sym.SPORTS_SOCCER, SportsRules.sportIcon(League.MLS))
         assertEquals(Sym.SPORTS_SOCCER, SportsRules.sportIcon(League.UCL))
     }
+
+    @Test fun triggersImmediateRefreshWhenActiveDateRollsOverToNewDay() {
+        val zone = java.time.ZoneId.of("America/Chicago")
+        val sundayNight = java.time.ZonedDateTime.of(2026, 11, 29, 23, 30, 0, 0, zone).toInstant().toEpochMilli()
+        val mondayMidnight = java.time.ZonedDateTime.of(2026, 11, 30, 0, 5, 0, 0, zone).toInstant().toEpochMilli()
+        val sampleFinal = SportsRules.sample("final", League.NBA, sundayNight)!!
+        val sundayBoard = sampleFinal.copy(
+            games = sampleFinal.games.map { it.copy(finalSinceMs = null) },
+            fetchedAt = sundayNight,
+            queryDate = "20261129",
+        )
+        assertEquals("20261129", SportsRules.activeDateParam(sundayBoard.games, sundayNight, zone))
+        assertEquals(SportsRules.DONE_REFRESH_MS, SportsRules.every(sundayBoard, now = sundayNight, zone = zone))
+
+        // At 00:05 on Monday Nov 30 (with all Sunday games completed > 1h ago), activeDateParam rolls over to 20261130
+        // and every() returns 0L so Monday's ?dates=20261130 scoreboard is fetched immediately.
+        assertEquals("20261130", SportsRules.activeDateParam(sundayBoard.games, mondayMidnight, zone))
+        assertEquals(0L, SportsRules.every(sundayBoard, now = mondayMidnight, zone = zone))
+    }
 }

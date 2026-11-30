@@ -24,16 +24,19 @@ object SportsItem : ItemType("sports", R.string.item_sports_title, Sym.STAR, R.s
     override val canBeActive = true
     override val trigger = Trigger(R.string.trigger_sports, R.string.trigger_sports_short)
 
+    private fun allKnownGames(): List<SportsRules.Game> =
+        SportsLoad.leagues(Store.config.value.items).flatMap { boards.peek(it)?.games.orEmpty() }
+
     internal val boards: Refresher<League, Scoreboard> = Background.refresher(
         type = type,
         service = online,
         every = { league, b ->
             val teams = SportsLoad.followedTeamsFor(league, Store.config.value.items)
-            SportsRules.every(b, Now.wall(), teams)
+            SportsRules.every(b, Now.wall(), teams, allGames = allKnownGames(), requireQueryDate = true)
         },
         restore = { league -> SportsLoad.kept(league, Now.wall()) },
         load = { league, last ->
-            SportsLoad.load(league, last, Now.wall()) { SportsLoad.leagues(Store.config.value.items) }
+            SportsLoad.load(league, last, Now.wall(), ::allKnownGames) { SportsLoad.leagues(Store.config.value.items) }
         },
     )
 
@@ -63,11 +66,16 @@ object SportsItem : ItemType("sports", R.string.item_sports_title, Sym.STAR, R.s
         if (isStaged(item) || item.section == Section.OFF || !Online.on(online)) return
         val now = Now.wall()
         val teams = SportsRules.teams(item)
+        val targetDate = SportsRules.activeDateParam(allKnownGames(), now)
         for (l in SportsRules.leagues(item)) {
             val b = boards.peek(l)
             if (b == null) {
                 boards.want(l)
             } else if (b.failure == null) {
+                if (targetDate != null && b.queryDate != targetDate) {
+                    boards.refresh(l, floorMs = 0L)
+                    continue
+                }
                 val relevant = if (teams.isEmpty()) b.games else b.games.filter { g -> teams.any { g.matchesTeam(it) } }
                 val activeOrSoon = relevant.any { it.state == GameState.LIVE } || SportsRules.hasStartingSoon(relevant, now)
                 val missingBroadcasts = b.games.isNotEmpty() && b.games.all { it.broadcast == null }

@@ -15,6 +15,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.abs
 
@@ -133,6 +134,7 @@ object SportsRules {
         val league: League,
         val games: List<Game> = emptyList(),
         val fetchedAt: Long = 0,
+        val queryDate: String? = null,
         val failure: Failure? = null,
         val misses: Int = 0,
         val retryAfterSec: Long = 0,
@@ -225,14 +227,20 @@ object SportsRules {
 
     // ---- parsing ESPN scoreboard JSON -------------------------------------------------------------
 
-    fun read(league: League, jsonText: String, now: Long, last: Scoreboard? = null): Scoreboard? = try {
+    fun read(
+        league: League,
+        jsonText: String,
+        now: Long,
+        last: Scoreboard? = null,
+        queryDate: String? = null,
+    ): Scoreboard? = try {
         val root = Json.parseToJsonElement(jsonText).jsonObject
         val events = root["events"] as? JsonArray ?: return null
         val prevById = last?.games?.associateBy { it.id }.orEmpty()
         val games = events.asSequence().take(60).mapNotNull { el ->
             parseEvent(league, el as? JsonObject ?: return@mapNotNull null, now, prevById)
         }.toList()
-        Scoreboard(league, games, fetchedAt = now)
+        Scoreboard(league, games, fetchedAt = now, queryDate = queryDate)
     } catch (e: Exception) {
         null
     } catch (e: StackOverflowError) {
@@ -493,9 +501,34 @@ object SportsRules {
     internal fun finalOrderKey(g: Game): Long = g.finalSinceMs ?: g.startEpochMs ?: Long.MIN_VALUE
 
     private const val YESTERDAY_UPCOMING_GRACE_MS = 6 * 60 * 60_000L
+    private val DATE_PARAM: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd", Locale.ROOT)
+
+    fun formatDateParam(date: LocalDate): String = date.format(DATE_PARAM)
 
     private fun gameLocalDate(epochMs: Long?, zone: ZoneId): LocalDate? =
         epochMs?.let { runCatching { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }.getOrNull() }
+
+    /**
+     * Active scoreboard date at [now] in [zone]: `today.minusDays(1)` after midnight while
+     * any previous-day game in [games] is still incomplete or ended within [YESTERDAY_HOLD_MS] (1 hour),
+     * and `today` otherwise.
+     */
+    fun activeDate(
+        games: List<Game>,
+        now: Long,
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): LocalDate? {
+        if (now <= 0L) return null
+        val today = gameLocalDate(now, zone) ?: return null
+        return if (hasIncompleteYesterdayGame(games, today, zone, now)) today.minusDays(1) else today
+    }
+
+    /** ESPN `dates` query parameter (`YYYYMMDD`) for the active scoreboard day at [now] in [zone]. */
+    fun activeDateParam(
+        games: List<Game>,
+        now: Long,
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): String? = activeDate(games, now, zone)?.let(::formatDateParam)
 
     /**
      * True when at least one game in [games] scheduled to start on `today.minusDays(1)` in [zone]
@@ -709,6 +742,8 @@ object SportsRules {
         now: Long = board.fetchedAt,
         teams: List<String> = emptyList(),
         zone: ZoneId = ZoneId.systemDefault(),
+        allGames: List<Game> = board.games,
+        requireQueryDate: Boolean = false,
     ): Long {
         if (board.failure == Failure.SLOW_DOWN) {
             return maxOf(SLOW_MS, board.retryAfterSec * 1000L)
@@ -717,8 +752,12 @@ object SportsRules {
             val shift = (board.misses - 1).coerceIn(0, 3)
             return minOf(MAX_RETRY_MS, RETRY_MS shl shift)
         }
+        val targetParam = activeDateParam(allGames, now, zone)
+        if (targetParam != null && (board.queryDate != null || requireQueryDate) && board.queryDate != targetParam) {
+            return 0L
+        }
         val today = if (now > 0L) gameLocalDate(now, zone) else null
-        val allowYesterday = hasIncompleteYesterdayGame(board.games, today, zone, now)
+        val allowYesterday = hasIncompleteYesterdayGame(allGames, today, zone, now)
         val todayGames = board.games.filter { isCurrentDay(it, today, zone, now, allowYesterday) }
         val relevant = if (teams.isEmpty()) todayGames else todayGames.filter { g -> teams.any { g.matchesTeam(it) } }
         return when {
