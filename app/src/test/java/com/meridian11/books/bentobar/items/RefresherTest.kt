@@ -265,4 +265,24 @@ class RefresherTest {
         r.want("a"); r.want("a"); r.want("b")
         assertEquals(2, changes)
     }
+
+    @Test fun retryMatchingRetriesOfflineKeysImmediatelyAndLeavesFreshKeysAlone() {
+        var offline = true
+        val r = refresher(minGapMs = 10_000, load = { key, _ ->
+            loads += key
+            if (key == "offline" && offline) "failed: offline" else "$key#${loads.size}"
+        })
+        r.want("offline")
+        r.want("fresh")
+        assertEquals("failed: offline", r.peek("offline"))
+        assertEquals("fresh#2", r.peek("fresh"))
+
+        // Even 1 second later (inside both minGapMs and the 15-minute failure backoff), retryMatching reloads only the offline key.
+        offline = false
+        clock += 1_000
+        r.retryMatching { it.startsWith("failed") }
+        assertEquals(listOf("offline", "fresh", "offline"), loads)
+        assertEquals("offline#3", r.peek("offline"))
+        assertEquals("fresh#2", r.peek("fresh"))
+    }
 }

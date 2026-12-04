@@ -110,6 +110,22 @@ class Refresher<K : Any, V : Any>(
     }
 
     /**
+     * Retries every currently tracked key whose snapshot matches [predicate] (for example, failed
+     * while the device was offline before Wi-Fi connected), bypassing the normal retry wait.
+     * Main thread.
+     */
+    fun retryMatching(predicate: (V) -> Boolean) {
+        if (!wiring.mayLoad()) return
+        for ((key, slot) in slots) {
+            if (predicate(slot.value)) {
+                threwAt -= key
+                triedAt -= key
+                if (key in loading) again += key else start(key, tryRestore = false)
+            }
+        }
+    }
+
+    /**
      * Drops the snapshot of [key], or of every key, and whatever a running load returns for it: the
      * source was switched off, access was taken back, the item is gone. Main thread.
      */

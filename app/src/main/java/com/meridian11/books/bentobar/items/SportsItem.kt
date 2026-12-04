@@ -175,6 +175,10 @@ object SportsItem : ItemType("sports", R.string.item_sports_title, Sym.STAR, R.s
         stagedName = null
     }
 
+    override fun onNetworkConnected() {
+        if (stagedName == null) boards.retryMatching { it.failure == Failure.OFFLINE || (it.failure == Failure.NO_ANSWER && it.fetchedAt == 0L) }
+    }
+
     override val menu: @Composable (ItemConfig, MenuHost) -> Unit = { item, host -> SportsMenu(item, host) }
     override val options: @Composable (ItemConfig, (ItemConfig) -> Unit) -> Unit = { item, set -> SportsOptions(item, set) }
 

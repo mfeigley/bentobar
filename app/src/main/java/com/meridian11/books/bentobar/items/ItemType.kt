@@ -205,6 +205,12 @@ abstract class ItemType(
     open fun forgetFetched() {}
 
     /**
+     * The device's default network just connected or became validated: retry snapshots that failed
+     * while offline. Main thread.
+     */
+    open fun onNetworkConnected() {}
+
+    /**
      * Debug builds, from adb (`./bento debug <type> <args>`): stage a state for a test. Returns a line
      * for the log, or null for a command it doesn't know. Release builds have nothing that calls it.
      */

@@ -160,6 +160,10 @@ object StocksItem : ItemType("stocks", R.string.item_stocks_title, Sym.TRENDING_
     // The switch went off or the key was removed: the loader has forgotten already; a staged state goes too.
     override fun forgetFetched() { staged = null }
 
+    override fun onNetworkConnected() {
+        if (staged == null) quotes.retryMatching { it.failure == Finnhub.Failure.OFFLINE || (it.failure == Finnhub.Failure.NO_ANSWER && it.fetchedAt == 0L) }
+    }
+
     /**
      * `./bento debug stocks stage up|down|mixed|big|closed|loading|offline|refused|nokey|none`, `stocks off`,
      * and `stocks` alone for where things stand. Staged quotes are for the symbols of the first Stocks

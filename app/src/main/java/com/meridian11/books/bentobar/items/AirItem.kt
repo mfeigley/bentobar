@@ -58,6 +58,10 @@ object AirItem : ItemType("air", R.string.item_air_title, Sym.AIR, R.string.item
         readings.refresh(place, floorMs = 10_000L)
     }
 
+    override fun onNetworkConnected() {
+        if (staged == null) readings.retryMatching { it.failure == Failure.OFFLINE || (it.failure == Failure.NO_ANSWER && it.fetchedAt == 0L) }
+    }
+
     internal fun bandLabel(band: AirRules.Band): String = Env.str(when (band) {
         AirRules.Band.GOOD -> R.string.air_good
         AirRules.Band.MODERATE -> R.string.air_moderate

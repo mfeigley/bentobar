@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.TrafficStats
 import android.os.BatteryManager
@@ -119,6 +120,52 @@ object Env {
                 }
                 Ticker.refresh()
             }
+        }
+        watchNetwork()
+    }
+
+    /**
+     * Watches the default network so online items (such as Weather) that started before Wi-Fi
+     * connected retry immediately once a network connects or becomes internet-validated, rather
+     * than waiting out the offline backoff timer.
+     */
+    private fun watchNetwork() {
+        val cm = app.getSystemService(ConnectivityManager::class.java) ?: return
+        val initialCaps = runCatching { cm.getNetworkCapabilities(cm.activeNetwork) }.getOrNull()
+        var hadNetwork = initialCaps != null
+        var hadValidated = initialCaps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+        fun notifyConnected() {
+            Background.onMain {
+                if (!Ticker.running) return@onMain
+                Items.all.filter { it.online != null }.forEach { type ->
+                    try { type.onNetworkConnected() } catch (e: Exception) { Log.w(TAG, "retrying ${type.type} on connect failed: ${e.javaClass.simpleName}") }
+                }
+            }
+        }
+        runCatching {
+            cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    val wasDown = !hadNetwork
+                    hadNetwork = true
+                    if (wasDown) notifyConnected()
+                }
+
+                override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                    val validated = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                    if (validated && !hadValidated) {
+                        hadNetwork = true
+                        hadValidated = true
+                        notifyConnected()
+                    } else if (!validated) {
+                        hadValidated = false
+                    }
+                }
+
+                override fun onLost(network: Network) {
+                    hadNetwork = false
+                    hadValidated = false
+                }
+            })
         }
     }
 

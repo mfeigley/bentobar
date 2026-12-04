@@ -266,6 +266,14 @@ class WeatherSource(
         return !readings.loading(place) && readings.refresh(place, floorMs = readings.peek(place)?.let { WeatherRules.againAfter(it) } ?: 0)
     }
 
+    /**
+     * Retries any place whose last try failed while offline (or got no answer before a reading was
+     * fetched), called automatically when the device connects to a network. Main thread.
+     */
+    fun retryOffline() {
+        readings.retryMatching { it.failure == Failure.OFFLINE || (it.failure == Failure.NO_ANSWER && it.current == null) }
+    }
+
     /** The search's state, for whoever draws it; see [shown]. */
     val searching: StateFlow<Ask.State<Query, Found>> get() = asking.state
 

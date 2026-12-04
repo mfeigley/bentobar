@@ -55,6 +55,10 @@ object FxItem : ItemType("fx", R.string.item_fx_title, Sym.SWAP_VERT, R.string.i
         rates.refresh(Unit, floorMs = 10_000L)
     }
 
+    override fun onNetworkConnected() {
+        if (staged == null) rates.retryMatching { it.failure == Failure.OFFLINE || (it.failure == Failure.NO_ANSWER && it.fetchedAt == 0L) }
+    }
+
     override fun state(item: ItemConfig): ItemState {
         val pairs = FxRules.pairs(item)
         if (!Online.on(online) && !isStaged(item)) {

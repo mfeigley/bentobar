@@ -174,6 +174,12 @@ object WeatherItem : ItemType("weather", R.string.item_weather_title, Sym.PARTLY
     // A staged failure stays: a tester stages it while the switch is off, so that the first request after "on" is the one that fails.
     override fun forgetFetched() { stagedReading = null; stagedSearch = null; WeatherHere.forget() }
 
+    override fun onNetworkConnected() {
+        if (stagedReading != null) return
+        source.retryOffline()
+        if (WeatherHere.fix == null && Online.on(online)) WeatherHere.wake()
+    }
+
     /**
      * `./bento debug weather stage <sample>`, `weather search places|none|offline|error|busy`,
      * `weather fail error|slow-down|offline`, `weather off`, and `weather` alone for where things
