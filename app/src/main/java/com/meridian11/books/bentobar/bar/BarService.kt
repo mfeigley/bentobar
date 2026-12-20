@@ -10,6 +10,7 @@ import android.content.IntentFilter
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Rect
+import android.hardware.display.DisplayManager
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -67,7 +68,17 @@ class BarService : AccessibilityService() {
     private var bar: BarController? = null
     private var connected = false
     private var waitingUnlock = false
-    private val unlockCheck = Runnable { startWhenUnlocked() }
+    private val unlockCheck: Runnable = object : Runnable {
+        override fun run() {
+            if (!connected || bar != null) return
+            if (!startWhenUnlocked()) {
+                // Keep retrying periodically while waiting for user unlock / storage so we never
+                // give up after a fixed 10 s window if the user unlocks later.
+                main.removeCallbacks(this)
+                main.postDelayed(this, 2_000L)
+            }
+        }
+    }
     private val unlockReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action == Intent.ACTION_USER_UNLOCKED) startWhenUnlocked()
@@ -78,6 +89,7 @@ class BarService : AccessibilityService() {
 
     override fun onServiceConnected() {
         try {
+            active = this
             connected = true
             bar?.stop() // connected again without an unbind: the old strip's windows mustn't stay up
             bar = null
@@ -175,6 +187,7 @@ class BarService : AccessibilityService() {
      */
     private fun shutdown() {
         try {
+            if (active === this) active = null
             connected = false
             unwatchUnlock()
             main.removeCallbacksAndMessages(null)
@@ -199,7 +212,11 @@ class BarService : AccessibilityService() {
 
     fun controller(): BarController? = bar
 
-    companion object { const val TAG = "BentoBar" }
+    companion object {
+        const val TAG = "BentoBar"
+        @Volatile var active: BarService? = null
+            private set
+    }
 }
 
 /** Item types still shown while presenting (when active): a running timer, a meeting about to start. */
@@ -232,7 +249,9 @@ class BarController(private val service: AccessibilityService) {
     private val maxWidth = mutableIntStateOf(0)
     private val heightDp = mutableStateOf(36.dp)
 
-    private val strip = Overlay(service, "BentoBar", onOutside = { outsideClick() }).apply { params.width = 1; watchOutside(false) }
+    private val strip = Overlay(service, "BentoBar", onOutside = { outsideClick() }, onDetached = {
+        if (started) main.post { scheduleWakeScans() }
+    }).apply { params.width = 1; watchOutside(false) }
 
     /** A click outside the strip while hidden items are out folds them away, unless a menu is open (it closes itself). */
     private fun outsideClick() {
@@ -270,13 +289,28 @@ class BarController(private val service: AccessibilityService) {
      * Status bar icons come and go without window changes. Every 2 s while shown, refresh just the
      * spacer node (one call) and read the whole bar again only if it moved, or every 30 s.
      */
+    private val dm = service.getSystemService(DisplayManager::class.java)
+    private var pollScheduled = false
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) { if (started) scheduleWakeScans() }
+        override fun onDisplayRemoved(displayId: Int) { if (started) scheduleWakeScans() }
+        override fun onDisplayChanged(displayId: Int) { if (started) scheduleWakeScans() }
+    }
     private val poll = object : Runnable {
         override fun run() {
-            if (!started || !pm.isInteractive) return // screen off: nothing to show; SCREEN_ON / USER_PRESENT restarts this
-            if (strip.shown) lightCheck()
-            else check(full = snap == null || SystemClock.uptimeMillis() - lastFullScan > 10_000)
-            main.postDelayed(this, if (strip.shown) 2_000 else 5_000)
+            pollScheduled = false
+            if (!started || !pm.isInteractive) return // screen off: nothing to show; SCREEN_ON / USER_PRESENT / window events restart this
+            if (strip.shown && !strip.stale) lightCheck()
+            else check(full = snap == null || strip.stale || SystemClock.uptimeMillis() - lastFullScan > 10_000)
+            pollScheduled = true
+            main.postDelayed(this, if (strip.shown && !strip.stale) 2_000 else 3_000)
         }
+    }
+
+    private fun ensurePoll(delayMs: Long = 2_000L) {
+        if (!started || pollScheduled) return
+        pollScheduled = true
+        main.postDelayed(poll, delayMs)
     }
     private var lastFullScan = 0L
     /** The app windows against the bar's lower edge and under the bar, as [check] last saw them. */
@@ -336,12 +370,19 @@ class BarController(private val service: AccessibilityService) {
         main.removeCallbacks(scanNow)
         for (delay in longArrayOf(0L, 350L, 1_000L, 2_500L)) main.postDelayed(scanNow, delay)
         main.removeCallbacks(poll)
+        pollScheduled = true
         main.postDelayed(poll, 2_000)
     }
 
     fun nudge() {
         if (!started) return
-        if (!strip.shown) scheduleWakeScans() else lightCheck()
+        ensurePoll()
+        if (!strip.shown || strip.stale) {
+            if (strip.shown) strip.hide()
+            scheduleWakeScans()
+        } else {
+            scan()
+        }
     }
 
     fun start() {
@@ -351,6 +392,7 @@ class BarController(private val service: AccessibilityService) {
         service.registerReceiver(screen, IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_USER_PRESENT)
         }, Context.RECEIVER_NOT_EXPORTED)
+        runCatching { dm?.registerDisplayListener(displayListener, main) }
         runCatching { WallpaperManager.getInstance(service).addOnColorsChangedListener(wallpaper, main) }
         scope.launch { Store.config.collect { onConfig() } }
         scope.launch {
@@ -363,16 +405,19 @@ class BarController(private val service: AccessibilityService) {
         scope.launch { DisplaysItem.keepingAwake.collect { updateAwake() } }
         scan()
         for (delay in longArrayOf(500L, 1_500L, 4_000L)) main.postDelayed(scanNow, delay)
+        pollScheduled = true
         main.postDelayed(poll, 2_000)
     }
 
     fun stop() {
         if (!started) return // stopped already: the status and the ticker may be a newer controller's by now
         started = false
+        pollScheduled = false
         BarLook.current.value = null
         BarStatus.current.value = BarStatus.STOPPED
         BarOverflow.ids.value = emptySet()
         runCatching { service.unregisterReceiver(screen) }
+        runCatching { dm?.unregisterDisplayListener(displayListener) }
         runCatching { WallpaperManager.getInstance(service).removeOnColorsChangedListener(wallpaper) }
         closeMenu(now = true)
         hideTip()
@@ -393,6 +438,8 @@ class BarController(private val service: AccessibilityService) {
             AccessibilityEvent.TYPE_WINDOWS_CHANGED -> {
                 if (Log.isLoggable(EVENTS_TAG, Log.DEBUG)) Log.d(EVENTS_TAG, "windows changed id=${e.windowId} changes=0x${Integer.toHexString(e.windowChanges)} ours=${e.windowId in overlayIds}")
                 if (e.windowId in overlayIds) return // our own windows resizing
+                // If poll stopped while the screen was off and SCREEN_ON was missed, any window event revives it.
+                if (pm.isInteractive) ensurePoll()
                 // Only windows appearing, going or moving can hide or cover the bar; titles, focus
                 // and stacking changes (every page load, every terminal command) can't.
                 if (e.windowChanges and RELEVANT == 0) return
@@ -406,7 +453,7 @@ class BarController(private val service: AccessibilityService) {
     /** Rotation, density or resolution: a menu or tooltip placed for the old display would be off, so close them. */
     fun onConfigChanged() {
         closeMenu(now = true); hideTip()
-        main.postDelayed(scanNow, 200); readSoon(ColorWatch.Cause.SLOW, 500)
+        scheduleWakeScans(); readSoon(ColorWatch.Cause.SLOW, 500)
     }
 
     private var lastColor: ColorMode? = null
@@ -512,6 +559,11 @@ class BarController(private val service: AccessibilityService) {
                 .map { w -> Rect().also { w.getBoundsInScreen(it) }.let { AppWindow(w.id, it.left, it.top, it.right, it.bottom) } })
             .let { (seen, moved) -> neighbours = seen; moved }
         if (show) {
+            // If SystemUI recreated its status bar window (new windowId) or our overlay lost attachment,
+            // re-add the strip window so it sits cleanly on top of the new status bar instead of behind it.
+            if (strip.shown && ((newWindow && prev != null) || strip.stale)) {
+                strip.hide()
+            }
             place(s!!, screenW)
             // A new status bar window can look different (see readSoon for the other causes).
             if (newWindow) readSoon(ColorWatch.Cause.QUICK, 250)

@@ -3,6 +3,7 @@ package com.meridian11.books.bentobar.bar
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.PixelFormat
+import android.os.SystemClock
 import android.util.Log
 import android.view.Gravity
 import android.view.KeyEvent
@@ -36,6 +37,7 @@ class Overlay(
     touchable: Boolean = true,
     private val onOutside: (() -> Unit)? = null,
     private val onKey: ((KeyEvent) -> Boolean)? = null,
+    private val onDetached: (() -> Unit)? = null,
 ) : LifecycleOwner, ViewModelStoreOwner, SavedStateRegistryOwner {
 
     private val wm = context.getSystemService(WindowManager::class.java)
@@ -48,7 +50,16 @@ class Overlay(
 
     private var root: FrameLayout? = null
     private var compose: ComposeView? = null
+    private var hiding = false
+    private var everAttached = false
+    private var shownAtMs = 0L
     val shown get() = root != null
+    /** True when the window exists in memory but was detached or failed to attach within 1.5 s. */
+    val stale: Boolean
+        get() {
+            val r = root ?: return false
+            return !r.isAttachedToWindow && (everAttached || SystemClock.uptimeMillis() - shownAtMs > 1_500L)
+        }
 
     val params = WindowManager.LayoutParams().apply {
         type = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
@@ -68,8 +79,18 @@ class Overlay(
 
     fun show(content: @Composable () -> Unit) {
         val existing = compose
-        if (existing != null) { existing.setContent(content); return }
+        val currentRoot = root
+        if (existing != null && currentRoot != null) {
+            if (!stale) {
+                existing.setContent(content)
+                return
+            }
+            // The system detached our window without hide(): clean up so we add a fresh window below.
+            hide()
+        }
         if (!life.shown()) return // destroyed: a window added now would never be removed
+        everAttached = false
+        shownAtMs = SystemClock.uptimeMillis()
         val cv = ComposeView(context).apply { setContent(content) }
         val frame = Frame(context).apply {
             setViewTreeLifecycleOwner(this@Overlay)
@@ -101,6 +122,11 @@ class Overlay(
     /** Applies changed [params] (position, size, flags); if WindowManager dropped the view, resets so the next pass adds it again. */
     fun relayout() {
         val r = root ?: return
+        if (stale) {
+            Log.w("BentoBar", "window ${params.title} lost window attachment, will re-add")
+            hide()
+            return
+        }
         try {
             wm.updateViewLayout(r, params)
         } catch (e: IllegalArgumentException) {
@@ -122,9 +148,16 @@ class Overlay(
 
     fun hide() {
         val r = root ?: return
-        runCatching { wm.removeViewImmediate(r) }
+        hiding = true
+        try {
+            runCatching { wm.removeViewImmediate(r) }
+        } finally {
+            hiding = false
+        }
         root = null
         compose = null
+        everAttached = false
+        shownAtMs = 0L
         life.hidden()
     }
 
@@ -148,6 +181,24 @@ class Overlay(
         override fun dispatchKeyEvent(event: KeyEvent): Boolean {
             if (onKey?.invoke(event) == true) return true
             return super.dispatchKeyEvent(event)
+        }
+
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            everAttached = true
+        }
+
+        override fun onDetachedFromWindow() {
+            super.onDetachedFromWindow()
+            if (!hiding && root === this) {
+                Log.w("BentoBar", "window ${params.title} detached by system, will re-add")
+                root = null
+                compose = null
+                everAttached = false
+                shownAtMs = 0L
+                life.hidden()
+                onDetached?.invoke()
+            }
         }
     }
 }
